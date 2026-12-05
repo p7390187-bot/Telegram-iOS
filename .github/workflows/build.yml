@@ -3,7 +3,7 @@ name: Build IPA
 on:
   push:
     branches: [ master ]
-    paths-ignore: [ 'AERO.md', 'HANDOFF*.md' ]
+    paths-ignore: [ 'AERO.md', 'HANDOFF*.md', '.github/workflows/simtest.yml' ]
   workflow_dispatch:
 
 permissions:

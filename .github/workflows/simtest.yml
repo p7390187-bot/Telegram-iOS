@@ -1,0 +1,134 @@
+name: Simulator test
+
+on:
+  workflow_dispatch:
+
+jobs:
+  simtest:
+    runs-on: xcode-27
+    timeout-minutes: 360
+
+    steps:
+      - name: Runner resources
+        run: |
+          sw_vers; uname -m; sysctl -n hw.ncpu hw.memsize; df -h /System/Volumes/Data
+          xcrun simctl list runtimes
+
+      - name: Free disk (unused Xcodes)
+        run: |
+          for x in /Applications/Xcode_27.0.app /Applications/Xcode_27.2.app /Applications/Xcode_26*.app; do
+            [ -d "$x" ] && [ ! -L "$x" ] && sudo rm -rf "$x" || true
+          done
+          sudo rm -rf /Users/runner/Library/Android 2>/dev/null || true
+          df -h /System/Volumes/Data
+
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: Select Xcode and canonical source dir
+        run: |
+          XCODE_VERSION=$(python3 -c 'import json;print(json.load(open("versions.json"))["xcode"])')
+          sudo xcode-select -s /Applications/Xcode_$XCODE_VERSION.app/Contents/Developer
+          xcodebuild -version
+          sudo mkdir -p /Users/Shared && sudo chown $USER /Users/Shared
+          mv "$GITHUB_WORKSPACE" /Users/Shared/telegram-ios
+          mkdir -p "$GITHUB_WORKSPACE"
+
+      - name: Restore bazel cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/telegram-bazel-cache
+          key: bazel-sim-${{ github.run_id }}
+          restore-keys: |
+            bazel-sim-
+            bazel-
+
+      - name: Write build configuration
+        env:
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
+        run: |
+          cd /Users/Shared/telegram-ios
+          python3 - <<'PY'
+          import json, os
+          c = json.load(open("build-system/appstore-configuration.json"))
+          if os.environ.get("TG_API_ID") and os.environ.get("TG_API_HASH"):
+              c["api_id"] = os.environ["TG_API_ID"]; c["api_hash"] = os.environ["TG_API_HASH"]
+              print("using own api_id from secrets")
+          c["is_appstore_build"] = "false"
+          c["enable_siri"] = False
+          c["enable_icloud"] = False
+          json.dump(c, open("build-system/aero-configuration.json", "w"), indent=1)
+          p = "build-system/bazel-rules/rules_apple/tools/plisttool/plisttool.py"
+          s = open(p).read()
+          old = "if expire and expire < datetime.datetime.now():"
+          assert s.count(old) == 1, "plisttool expiration check not found"
+          open(p, "w").write(s.replace(old, "if False and expire and expire < datetime.datetime.now():"))
+          PY
+
+      - name: Build (release_sim_arm64)
+        timeout-minutes: 300
+        run: |
+          set -x
+          cd /Users/Shared/telegram-ios
+          python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
+          python3 -u build-system/Make/Make.py \
+            --bazelUserRoot=/private/var/tmp/_bazel_containerhost \
+            --cacheDir="$HOME/telegram-bazel-cache" \
+            build \
+            --configurationPath=build-system/aero-configuration.json \
+            --codesigningInformationPath=build-system/fake-codesigning \
+            --configuration=release_sim_arm64 \
+            --buildNumber=$(( $(cat build_number_offset) + ${{ github.run_number }} ))
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          cp bazel-bin/Telegram/Telegram.ipa "$GITHUB_WORKSPACE/out/TelegramAero-sim.ipa"
+
+      - name: Save bazel cache
+        if: always()
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ~/telegram-bazel-cache
+          key: bazel-sim-${{ github.run_id }}
+
+      - name: Run in simulator
+        run: |
+          set -x
+          cd "$GITHUB_WORKSPACE/out"
+          mkdir -p app shots logs && unzip -q TelegramAero-sim.ipa -d app
+          APP=$(ls -d app/Payload/*.app); echo "APP=$APP"
+          BUNDLE=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist"); echo "BUNDLE=$BUNDLE"
+          lipo -info "$APP/$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$APP/Info.plist")"
+          RUNTIME=$(xcrun simctl list runtimes -j | python3 -c 'import json,sys;r=[x for x in json.load(sys.stdin)["runtimes"] if x["platform"]=="iOS" and x["isAvailable"]];print(r[-1]["identifier"])')
+          DEVTYPE=$(xcrun simctl list devicetypes -j | python3 -c 'import json,sys;d=[x for x in json.load(sys.stdin)["devicetypes"] if x["name"].startswith("iPhone") and "Pro" not in x["name"] and "Plus" not in x["name"] and "SE" not in x["name"]];print(d[-1]["identifier"])')
+          UDID=$(xcrun simctl create aero "$DEVTYPE" "$RUNTIME"); echo "UDID=$UDID $DEVTYPE $RUNTIME"
+          xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" "$APP"
+          xcrun simctl spawn "$UDID" log stream --level debug --predicate 'process CONTAINS "Telegram"' > logs/app.log 2>&1 &
+          xcrun simctl io "$UDID" recordVideo --codec h264 --force shots/run.mp4 > /dev/null 2>&1 &
+          VID=$!
+          xcrun simctl launch --console-pty "$UDID" "$BUNDLE" > logs/console.log 2>&1 &
+          for t in 5 15 30 45 60; do
+            sleep $(( t - ${prev:-0} )); prev=$t
+            xcrun simctl io "$UDID" screenshot "shots/t${t}s.png"
+          done
+          # tap "Start Messaging"-like centre-bottom area is not automated; check the process survived 60 s
+          if xcrun simctl spawn "$UDID" launchctl list | grep -i "$BUNDLE"; then echo "ALIVE after 60s"; else echo "NOT RUNNING after 60s"; fi
+          kill -INT $VID; sleep 3
+          cp ~/Library/Logs/DiagnosticReports/*Telegram* logs/ 2>/dev/null || true
+          ls -la shots logs
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: simtest-results
+          path: |
+            out/shots
+            out/logs
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TelegramAero-sim-ipa
+          path: out/TelegramAero-sim.ipa
