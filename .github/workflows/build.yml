@@ -69,6 +69,14 @@ jobs:
           c["enable_siri"] = False
           c["enable_icloud"] = False
           json.dump(c, open("build-system/aero-configuration.json", "w"), indent=1)
+
+          # upstream's fake provisioning profiles expired 2026-10-30; the IPA is re-signed by the sideloader anyway
+          p = "build-system/bazel-rules/rules_apple/tools/plisttool/plisttool.py"
+          s = open(p).read()
+          old = "if expire and expire < datetime.datetime.now():"
+          assert s.count(old) == 1, "plisttool expiration check not found"
+          open(p, "w").write(s.replace(old, "if False and expire and expire < datetime.datetime.now():"))
+          print("plisttool: profile expiration check disabled")
           EOF
 
       - name: Build
