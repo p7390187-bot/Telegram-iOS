@@ -1,109 +1,122 @@
-name: CI
+name: Build IPA
 
 on:
   push:
     branches: [ master ]
-
+    paths-ignore: [ 'AERO.md', 'HANDOFF*.md' ]
   workflow_dispatch:
+
+concurrency:
+  group: build-ipa
+  cancel-in-progress: true
+
+permissions:
+  contents: write
 
 jobs:
   build:
-    runs-on: macos-13
+    # xcode-27 = macOS 27 + Xcode 27.1 default (versions.json pins xcode 27.1); standard size, free for public repos
+    runs-on: xcode-27
+    timeout-minutes: 360
 
     steps:
-      - uses: actions/checkout@v2
+      - name: Runner resources
+        run: |
+          sw_vers; sysctl -n hw.ncpu hw.memsize; df -h / /System/Volumes/Data; ls /Applications | grep -i xcode
+
+      - name: Free disk (unused Xcodes, simulators)
+        run: |
+          for x in /Applications/Xcode_27.0.app /Applications/Xcode_27.2.app /Applications/Xcode_26*.app; do
+            [ -d "$x" ] && [ ! -L "$x" ] && sudo rm -rf "$x" || true
+          done
+          xcrun simctl delete all 2>/dev/null || true
+          sudo rm -rf ~/Library/Developer/CoreSimulator/Caches /Users/runner/Library/Android 2>/dev/null || true
+          df -h /System/Volumes/Data
+
+      - uses: actions/checkout@v4
         with:
-          submodules: 'recursive'
-          fetch-depth: '0'
+          submodules: recursive
+          fetch-depth: 1
 
-      - name: Set active Xcode path
+      - name: Select Xcode and canonical source dir
         run: |
-          XCODE_VERSION=$(cat versions.json | python3 -c 'import json,sys;obj=json.load(sys.stdin);print(obj["xcode"]);')
+          XCODE_VERSION=$(python3 -c 'import json;print(json.load(open("versions.json"))["xcode"])')
           sudo xcode-select -s /Applications/Xcode_$XCODE_VERSION.app/Contents/Developer
+          xcodebuild -version
+          sudo mkdir -p /Users/Shared && sudo chown $USER /Users/Shared
+          # source paths end up in the binary, upstream builds from this exact path
+          mv "$GITHUB_WORKSPACE" /Users/Shared/telegram-ios
+          mkdir -p "$GITHUB_WORKSPACE"
 
-      - name: Create canonical source directory
+      - name: Restore bazel cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/telegram-bazel-cache
+          key: bazel-${{ github.run_id }}
+          restore-keys: bazel-
+
+      - name: Write build configuration
+        env:
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
+        run: |
+          cd /Users/Shared/telegram-ios
+          python3 - <<'EOF'
+          import json, os
+          c = json.load(open("build-system/appstore-configuration.json"))
+          if os.environ.get("TG_API_ID") and os.environ.get("TG_API_HASH"):
+              c["api_id"] = os.environ["TG_API_ID"]; c["api_hash"] = os.environ["TG_API_HASH"]
+              print("using own api_id from secrets")
+          else:
+              print("WARNING: TG_API_ID/TG_API_HASH secrets not set, official api_id kept")
+          c["is_appstore_build"] = "false"
+          c["enable_siri"] = False
+          c["enable_icloud"] = False
+          json.dump(c, open("build-system/aero-configuration.json", "w"), indent=1)
+          EOF
+
+      - name: Build
+        timeout-minutes: 320
         run: |
           set -x
-          sudo mkdir -p /Users/Shared
-          cp -R $GITHUB_WORKSPACE /Users/Shared/
-          mv /Users/Shared/$(basename $GITHUB_WORKSPACE) /Users/Shared/telegram-ios
-
-      - name: Build the App
-        run: |
-          set -x
-
-          # source code paths are included in the final binary, so we need to make them stable across builds
-          SOURCE_DIR=/Users/Shared/telegram-ios
-
-          # use canonical bazel root
-          BAZEL_USER_ROOT="/private/var/tmp/_bazel_containerhost"
-
-          cd $SOURCE_DIR
-
-          BUILD_NUMBER_OFFSET="$(cat build_number_offset)"
-
-          export APP_VERSION=$(cat versions.json | python3 -c 'import json,sys;obj=json.load(sys.stdin);print(obj["app"]);')
-          export COMMIT_COUNT=$(git rev-list --count HEAD)
-          export COMMIT_COUNT="$(($COMMIT_COUNT+$BUILD_NUMBER_OFFSET))"
-          export BUILD_NUMBER="$COMMIT_COUNT"
-          echo "BUILD_NUMBER=$(echo $BUILD_NUMBER)" >> $GITHUB_ENV
-          echo "APP_VERSION=$(echo $APP_VERSION)" >> $GITHUB_ENV
-
+          cd /Users/Shared/telegram-ios
+          BUILD_NUMBER=$(( $(cat build_number_offset) + ${{ github.run_number }} ))
+          echo "BUILD_NUMBER=$BUILD_NUMBER" >> $GITHUB_ENV
+          echo "APP_VERSION=$(python3 -c 'import json;print(json.load(open("versions.json"))["app"])')" >> $GITHUB_ENV
           python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
           python3 -u build-system/Make/Make.py \
-            --bazelUserRoot="$BAZEL_USER_ROOT" \
+            --bazelUserRoot=/private/var/tmp/_bazel_containerhost \
+            --cacheDir="$HOME/telegram-bazel-cache" \
             build \
-            --configurationPath="build-system/appstore-configuration.json" \
+            --configurationPath=build-system/aero-configuration.json \
             --codesigningInformationPath=build-system/fake-codesigning \
             --configuration=release_arm64 \
             --buildNumber="$BUILD_NUMBER"
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          cp bazel-bin/Telegram/Telegram.ipa "$GITHUB_WORKSPACE/out/TelegramAero.ipa"
+          ls -la "$GITHUB_WORKSPACE/out"
 
-          # collect ipa
-          OUTPUT_PATH="build/artifacts"
-          rm -rf "$OUTPUT_PATH"
-          mkdir -p "$OUTPUT_PATH"
-          for f in bazel-out/applebin_ios-ios_arm*-opt-ST-*/bin/Telegram/Telegram.ipa; do
-            cp "$f" $OUTPUT_PATH/
-          done
+      - name: Disk after build
+        if: always()
+        run: df -h /System/Volumes/Data; du -sh ~/telegram-bazel-cache 2>/dev/null || true
 
-          # collect dsym
-          mkdir -p build/DSYMs
-          for f in bazel-out/applebin_ios-ios_arm*-opt-ST-*/bin/Telegram/*.dSYM; do
-            cp -R "$f" build/DSYMs/
-          done
-          zip -r "./$OUTPUT_PATH/Telegram.DSYMs.zip" build/DSYMs 1>/dev/null
-
-      - name: Create Release
-        id: create_release
-        uses: actions/create-release@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Save bazel cache
+        if: always()
+        continue-on-error: true
+        uses: actions/cache/save@v4
         with:
-          tag_name: build-${{ env.BUILD_NUMBER }}
-          release_name: Telegram ${{ env.APP_VERSION }} (${{ env.BUILD_NUMBER }})
-          body: |
-            An unsigned build of Telegram for iOS ${{ env.APP_VERSION }} (${{ env.BUILD_NUMBER }})
-          draft: false
-          prerelease: false
+          path: ~/telegram-bazel-cache
+          key: bazel-${{ github.run_id }}
 
-      - name: Upload Release IPA
-        id: upload-release-ipa 
-        uses: actions/upload-release-asset@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/upload-artifact@v4
         with:
-          upload_url: ${{ steps.create_release.outputs.upload_url }}
-          asset_path: /Users/Shared/telegram-ios/build/artifacts/Telegram.ipa
-          asset_name: Telegram.ipa
-          asset_content_type: application/zip
+          name: TelegramAero-ipa
+          path: out/TelegramAero.ipa
 
-      - name: Upload Release DSYM
-        id: upload-release-dsym 
-        uses: actions/upload-release-asset@v1
+      - name: Release
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          upload_url: ${{ steps.create_release.outputs.upload_url }}
-          asset_path: /Users/Shared/telegram-ios/build/artifacts/Telegram.DSYMs.zip
-          asset_name: Telegram.DSYMs.zip
-          asset_content_type: application/zip
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "build-$BUILD_NUMBER" out/TelegramAero.ipa -R "$GITHUB_REPOSITORY" \
+            --title "TelegramAero iOS $APP_VERSION ($BUILD_NUMBER)" \
+            --notes "Unsigned IPA. Install with Sideloadly/AltStore/eSign (they sign it). Commit ${{ github.sha }}"
