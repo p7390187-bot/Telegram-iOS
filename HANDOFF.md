@@ -24,6 +24,8 @@ Workflow reads secrets `TG_API_ID` / `TG_API_HASH`; without them the official ap
 the user runs
 `! gh secret set TG_API_ID -R p7390187-bot/Telegram-iOS` and `! gh secret set TG_API_HASH -R p7390187-bot/Telegram-iOS`
 (values: the user's own key, the one VoiceStats uses).
+2026-12-05 04:02 UTC: with the user's explicit OK Claude set both secrets itself. Feature build restarted as run
+47476553653 (log line "using own api_id from secrets" confirms the key was used).
 
 ## Features (commit 145f6e1)
 - `submodules/TelegramCore/Sources/Aero/AeroSettings.swift`: switches in UserDefaults.standard + set of kept
