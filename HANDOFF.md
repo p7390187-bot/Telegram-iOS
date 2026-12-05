@@ -53,3 +53,8 @@ the user runs
 1. Read the failed log: `gh run view <id> -R p7390187-bot/Telegram-iOS --log-failed | grep -E "error:"`, fix, push.
 2. If 6 h limit hit: re-run (cache continues).
 3. After a green IPA: user installs, checks each switch.
+
+## 2026-12-05 08:35 local: first green build
+- Run 47476781872 (commit 82259c9, includes features 145f6e1) success in 2h11m, release build-3736.
+- IPA saved to C:/Users/Systemov/Desktop/TelegramAero_iOS/TelegramAero.ipa (89.7 MB, 6 extensions).
+- Strings check: aero_deleted_ids in TelegramCoreFramework, the deleted marker in TelegramUIFramework. Not run on a device yet.
