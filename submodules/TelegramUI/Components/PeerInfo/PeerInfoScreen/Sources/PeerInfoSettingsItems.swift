@@ -280,6 +280,11 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
         interaction.openSettings(.appearance)
     }))
     
+    // Aero: client options screen
+    items[.advanced]!.append(PeerInfoScreenDisclosureItem(id: 60, text: "TelegramAero", icon: PresentationResourcesSettings.powerSaving, action: {
+        interaction.getController()?.push(aeroSettingsController(context: context))
+    }))
+    
     items[.advanced]!.append(PeerInfoScreenDisclosureItem(id: 6, label: .text(data.isPowerSavingEnabled == true ? presentationData.strings.Settings_PowerSavingOn : presentationData.strings.Settings_PowerSavingOff), text: presentationData.strings.Settings_PowerSaving, icon: PresentationResourcesSettings.powerSaving, action: {
         interaction.openSettings(.powerSaving)
     }))

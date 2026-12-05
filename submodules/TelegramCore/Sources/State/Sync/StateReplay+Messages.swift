@@ -325,6 +325,15 @@ extension ReplayContext {
     }
     
     func applyDeleteMessagesWithGlobalIds(_ ids: [Int32]) {
+        if AeroSettings.keepDeletedMessages {
+            // Aero: stored messages the other side deleted are kept and marked; the rest is deleted by id.
+            let remaining = aeroFilterReceivedDeletion(transaction: transaction, ids: transaction.messageIdsForGlobalIds(ids))
+            if !remaining.isEmpty {
+                transaction.deleteMessages(remaining, forEachMedia: nil)
+            }
+            deletedMessageIds.append(contentsOf: remaining.map { .messageId($0) })
+            return
+        }
         // An id that names no stored message names no chat: the counters that could count it are forgotten.
         let attributed = transaction.messageIdsForGlobalIds(ids).count
         var resourceIds: [MediaResourceId] = []
@@ -340,7 +349,8 @@ extension ReplayContext {
         }
     }
     
-    func applyDeleteMessages(_ ids: [MessageId]) {
+    func applyDeleteMessages(_ requestedIds: [MessageId]) {
+        let ids = aeroFilterReceivedDeletion(transaction: transaction, ids: requestedIds)
         _internal_deleteMessages(transaction: transaction, mediaBox: mediaBox, ids: ids, manualAddMessageThreadStatsDifference: { id, add, remove in
             self.addMessageThreadStatsDifference(threadKey: id, remove: remove, addedMessagePeer: nil, addedMessageId: nil, isOutgoing: false)
         })

@@ -715,6 +715,13 @@ public class ChatMessageReplyInfoNode: ASDisplayNode {
                 messageText = NSAttributedString(string: arguments.presentationData.strings.Conversation_Summary_Text, font: textFont, textColor: titleColor)
             }
             
+            // Aero: a reply to a message the other side deleted shows the kept original, marked like AyuGram does
+            if let message = arguments.message, AeroSettings.isMarkedDeleted(peerId: message.id.peerId.toInt64(), namespace: message.id.namespace, id: message.id.id) {
+                let markedTitle = NSMutableAttributedString(attributedString: titleString)
+                markedTitle.append(NSAttributedString(string: " · удалено", font: titleFont, textColor: titleColor))
+                titleString = markedTitle
+            }
+            
             let (titleLayout, titleApply) = titleNodeLayout(TextNodeLayoutArguments(attributedString: titleString, backgroundColor: nil, maximumNumberOfLines: maxTitleNumberOfLines, truncationType: .end, constrainedSize: CGSize(width: contrainedTextSize.width - additionalTitleWidth, height: contrainedTextSize.height), alignment: .natural, cutout: nil, insets: textInsets))
             if isExpiredStory || isStory || isPoll {
                 contrainedTextSize.width -= 26.0

@@ -230,6 +230,43 @@ func infoItems(
             )
         }
         
+        // Aero: account id and registration date (Settings > TelegramAero)
+        if AeroSettings.showPeerId {
+            let rawId = user.id.id._internalGetInt64Value()
+            items[currentPeerInfoSection]!.append(PeerInfoScreenLabeledValueItem(id: 3010, label: "ID", text: "\(rawId)", action: { _, _ in
+                UIPasteboard.general.string = "\(rawId)"
+            }, requestLayout: { animated in
+                interaction.requestLayout(animated)
+            }))
+        }
+        if AeroSettings.showRegistrationDate, !user.flags.contains(.isSupport) {
+            let regText: String
+            if let serverMonth = (data.cachedData as? CachedUserData)?.peerStatusSettings?.registrationDate, !serverMonth.isEmpty {
+                regText = "\(serverMonth) (от Telegram)"
+            } else {
+                let formatter = DateFormatter()
+                formatter.locale = Locale(identifier: "ru_RU")
+                formatter.timeZone = TimeZone(identifier: "UTC")
+                formatter.dateFormat = "LLLL yyyy"
+                func month(_ timestamp: Int32) -> String {
+                    return formatter.string(from: Date(timeIntervalSince1970: Double(timestamp)))
+                }
+                switch aeroEstimateRegistration(userId: user.id.id._internalGetInt64Value()) {
+                case let .approximately(timestamp):
+                    regText = "≈ \(month(timestamp)) (оценка по ID)"
+                case let .before(timestamp):
+                    regText = "раньше, чем \(month(timestamp))"
+                case let .after(timestamp):
+                    regText = "позже, чем \(month(timestamp))"
+                case .none:
+                    regText = "неизвестно"
+                }
+            }
+            items[currentPeerInfoSection]!.append(PeerInfoScreenLabeledValueItem(id: 3011, label: "Регистрация", text: regText, action: nil, requestLayout: { animated in
+                interaction.requestLayout(animated)
+            }))
+        }
+        
         if let cachedData = data.cachedData as? CachedUserData {
             if let birthday = cachedData.birthday {
                 let isBirthdayToday = hasBirthdayToday(birthday: birthday)

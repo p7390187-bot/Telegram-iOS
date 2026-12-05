@@ -6267,6 +6267,17 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
 
         self.updateActivity()
         
+        // Aero: a space typed at the end of non-empty text sends the message (Settings > TelegramAero)
+        if AeroSettings.sendOnSpace, text == " ", range.length == 0, let interfaceState = self.presentationInterfaceState?.interfaceState, interfaceState.editMessage == nil, interfaceState.mediaDraftState == nil {
+            let currentText = richTextInputNode.text
+            if range.location == (currentText as NSString).length, !currentText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                DispatchQueue.main.async { [weak self] in
+                    self?.sendButtonPressed()
+                }
+                return false
+            }
+        }
+        
         var cleanText = text
         let removeSequences: [String] = ["\u{202d}", "\u{202c}"]
         for sequence in removeSequences {
