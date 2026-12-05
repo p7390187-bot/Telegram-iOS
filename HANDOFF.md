@@ -58,3 +58,8 @@ the user runs
 - Run 47476781872 (commit 82259c9, includes features 145f6e1) success in 2h11m, release build-3736.
 - IPA saved to C:/Users/Systemov/Desktop/TelegramAero_iOS/TelegramAero.ipa (89.7 MB, 6 extensions).
 - Strings check: aero_deleted_ids in TelegramCoreFramework, the deleted marker in TelegramUIFramework. Not run on a device yet.
+
+## 2026-12-05: simulator test (user: "протестируй ее в виртуалке")
+- `.github/workflows/simtest.yml` (workflow_dispatch): release_sim_arm64 build, cache key bazel-sim-*, then simctl
+  create/boot/install/launch, screenshots at 5..60 s, video, log stream, crash reports -> artifact `simtest-results`.
+- Run 47495614203. No login automation: smoke test covers launch to the welcome screen only.
